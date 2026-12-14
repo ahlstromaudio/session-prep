@@ -8,7 +8,7 @@ template folders, or folders it creates. It is built with Universal Audio's LUNA
 (UAUniverse, `@uaudio/luna-builder-sdk` 3.1.2 Update 2). It's for Connor's own mixing and mastering
 work in LUNA, and the goal is something close to Forte's fMusic import flow.
 
-Current version: **0.7.1** (2026-12-09, pushed, no release made yet): New Mix records its template for Group Manager. 0.7.0 (released 2026-12-07) was the first as Session Prep. 0.6.0 to 0.6.2 the same day. Before that 0.5.0 (2026-12-03). Plan: `docs/AUTO-SORT-0.5-SPEC.md`.
+Current version: **0.7.1** (2026-12-09; released 2026-12-13): New Mix records its template for Group Manager. 0.7.0 (released 2026-12-07) was the first as Session Prep. 0.6.0 to 0.6.2 the same day. Before that 0.5.0 (2026-12-03). Plan: `docs/AUTO-SORT-0.5-SPEC.md`.
 **All six milestones are built**; 1 to 5 are verified in real LUNA:
 - Milestone 1: SDK re-vendored, manifest, `prefs.js`, "Show LUNA's instrument labels". Its LUNA checks ran, and the results are under "LUNA's analysis, as measured".
 - Milestone 2: LUNA's detection in classification and auto-sort, with clear names winning over LUNA.
