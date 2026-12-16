@@ -444,7 +444,7 @@ async function setCategory(ids, categoryId) {
 
 /** Tracks moved to another folder in LUNA since Session Prep last placed or saw them. */
 function noticeMovesInLuna() {
-  if (busy || importing || newMixRunning) return; // Session Prep's own moves aren't corrections
+  if (busy || importing || newMixRunning || undoing) return; // Session Prep's own moves aren't corrections
   for (const t of session.tracks.items) {
     const now = t.folderUid.value ?? null;
     if (!placed.has(t.id)) {
@@ -548,7 +548,7 @@ async function sortNow({ ids = null, reason = 'manual', groups = settings.groupP
     let grouped = '';
     if (groups && moved) {
       try {
-        const g = await L().groupFolders(session, plan, { attributes: groupAttributes() });
+        const g = await L().groupFolders(session, plan, { attributes: groupAttributes(), raw: luna.raw });
         const parts = [g.made.length ? `made group${g.made.length === 1 ? '' : 's'} ${g.made.join(', ')}` : '', g.updated.length ? `added to ${g.updated.join(', ')}` : '', g.left.length ? `took moved tracks out of ${g.left.join(', ')}` : ''].filter(Boolean);
         if (parts.length) grouped = ` Groups: ${parts.join('; ')}.`;
       } catch (e) {
@@ -693,8 +693,10 @@ function startTicking() {
       if (stems.length) await cleanImported(stems, {}, (t) => { $('autoStatus').textContent = t; }).catch(() => {});
       $('autoStatus').textContent = '';
     }
-    await sortNow({ ids, reason: 'auto' });
-    await afterArrivals(ids);
+    await undoable('the auto-sort', async () => {
+      await sortNow({ ids, reason: 'auto' });
+      await afterArrivals(ids);
+    });
   }, 400);
 }
 
@@ -1306,7 +1308,7 @@ async function runImport() {
 function bindImport() {
   $('chooseFolder').onclick = () => choosePaths('folder');
   $('chooseFiles').onclick = () => choosePaths('files');
-  $('importGo').onclick = runImport;
+  $('importGo').onclick = () => undoable('the import', runImport);
   $('importClear').onclick = () => { importItems = []; droppedFiles.clear(); renderImport(); };
   const zone = $('dropZone');
   // In LUNA, drops arrive as paths (LUNA claims file drags while this is registered).
@@ -1335,6 +1337,78 @@ function bindImport() {
 }
 
 // ---- Session wiring --------------------------------------------------------------------------
+// ---- Undo all of it ------------------------------------------------------------------------
+// A Session Prep action can take many undo steps (a track and a clip per stem, a rename per
+// track, folders, groups). LUNA 3.1.3 lists its undo history (SDK 3.1.3), so each action notes
+// where the history stood before it, and "Undo all of it" goes back there in one command.
+let undoOffer = null; // { session, label, mark, end, goneAtOffer }
+let undoDepth = 0; // an action inside another (Import's sort) doesn't make its own offer
+let undoing = false;
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** Run `fn` as one Session Prep action the user can undo all of afterwards. */
+async function undoable(label, fn) {
+  if (undoDepth > 0 || !session) return fn();
+  const s = session;
+  const mark = await L().undoMark(s).catch(() => null);
+  undoDepth++;
+  try {
+    return await fn();
+  } finally {
+    undoDepth--;
+    if (mark && s === session) await offerUndo(s, label, mark);
+  }
+}
+
+async function offerUndo(s, label, mark) {
+  // LUNA records a touched write's entry about 100 ms after it resolves (fact 251).
+  await new Promise((r) => setTimeout(r, 300));
+  const end = await L().undoMark(s, mark).catch(() => null);
+  const st = L().undoStatus(s, mark, end);
+  if (!st.can && st.why !== 'gone') return; // nothing to undo: keep any earlier offer
+  undoOffer = { session: s, label, mark, end, goneAtOffer: !st.can };
+  renderUndo();
+}
+
+function renderUndo() {
+  const bar = $('undoBar');
+  if (!bar) return;
+  const o = undoOffer;
+  const st = o && o.session === session ? L().undoStatus(session, o.mark, o.end) : null;
+  if (!st || (!st.can && !o.goneAtOffer)) {
+    bar.hidden = true;
+    if (st) undoOffer = null; // undone, or pushed out of LUNA's history since
+    return;
+  }
+  bar.hidden = false;
+  $('undoRun').hidden = !st.can;
+  $('undoText').textContent = st.can
+    ? `${cap(o.label)}: ${plural(st.steps - st.later, 'step')} in LUNA's undo history.${st.later ? ` ${plural(st.later, 'change')} made since would be undone too.` : ''}`
+    : `${cap(o.label)} took more steps than LUNA's undo history keeps (64), so it can't be undone in one click. LUNA's Undo still undoes what's left, a step at a time.`;
+}
+
+async function undoRun() {
+  const o = undoOffer;
+  if (!o || o.session !== session || undoing) return;
+  const st = L().undoStatus(session, o.mark, o.end);
+  if (!st.can) return renderUndo();
+  undoing = true;
+  working({ title: `Undoing ${o.label}`, step: `Going back ${plural(st.steps, 'step')} in LUNA's undo history` });
+  try {
+    await L().undoBack(session, o.mark);
+    undoOffer = null;
+    say(`Undid ${o.label}.`, 'ok');
+  } catch (e) {
+    say(`Couldn't undo ${o.label}: ${e.message}`, 'err');
+  } finally {
+    // Tracks went back where they were: not the user's corrections to learn from.
+    placed = new Map();
+    setTimeout(() => { placed = new Map(); undoing = false; render(); }, 1000);
+    working(null);
+    renderUndo();
+  }
+}
+
 async function bindSession() {
   release();
   overrides = {};
@@ -1349,6 +1423,7 @@ async function bindSession() {
   session = luna.sessions.current();
   $('remembered').textContent = '';
   $('autoStatus').textContent = '';
+  renderUndo();
   if (!session) {
     $('status').textContent = 'no session open';
     $('rows').innerHTML = '';
@@ -1397,6 +1472,9 @@ async function bindSession() {
     say(`Couldn't follow LUNA's analysis in this session (${e.message}). Sorting uses names and colors.`, 'warn');
   }
   render();
+  keep(session.undoUid.onChange(renderUndo));
+  keep(session.undoHistory.onChange(renderUndo));
+  renderUndo();
 
   // Tracks there when the session opened are not "new"; auto-sort only handles arrivals.
   const known = new Set(session.tracks.items.map((t) => t.id));
@@ -1679,9 +1757,9 @@ function bindSongControls() {
   $('song').ontoggle = () => { if ($('song').open) refreshSong(); };
   $('songRefresh').onclick = () => refreshSong({ force: true });
   $('songDetect').onclick = detectKey;
-  $('songApply').onclick = () => applySong();
-  $('songApplyTempo').onclick = () => applySong({ key: false });
-  $('songApplyKey').onclick = () => applySong({ tempo: false });
+  $('songApply').onclick = () => undoable('the tempo and key', () => applySong());
+  $('songApplyTempo').onclick = () => undoable('the tempo', () => applySong({ key: false }));
+  $('songApplyKey').onclick = () => undoable('the key', () => applySong({ tempo: false }));
   const scale = (f) => {
     const v = Number($('songBpm').value);
     if (v > 0) $('songBpm').value = SongLogic.roundBpm(v * f);
@@ -1912,6 +1990,7 @@ async function newMixPreset(s, template) {
   return `Built preset "${p.name}" from the template's folders and attached it (${plural(p.rules.length, 'rule')}${unmatched.length ? `; no rule for ${unmatched.join(', ')}` : ''})`;
 }
 
+let nmMark = null; // { session, mark }: the new session's undo history before New Mix changed it
 async function createMix() {
   if (newMixRunning || !luna) return;
   const resume = nmStopped;
@@ -1937,7 +2016,10 @@ async function createMix() {
       bind: async (s) => {
         await waitForBind(s);
         await L().rememberTemplate(s, t).catch(() => {}); // for Group Manager's presets
-        return newMixPreset(s, t);
+        const picked = await newMixPreset(s, t);
+        // Where "Undo all of it" goes back to: the template as it opened (kept across Continue).
+        if (nmMark?.session !== s) nmMark = { session: s, mark: await L().undoMark(s).catch(() => null) };
+        return picked;
       },
       importStems: async () => {
         // Saved in the new session, so stems imported later are cleaned the same way.
@@ -1967,6 +2049,8 @@ async function createMix() {
     status('');
     working(null);
   }
+  if (nmMark?.mark && result.session && nmMark.session === session) await offerUndo(session, 'New Mix', nmMark.mark);
+  if (result.ok) nmMark = null;
   // Stems sorted and nothing more running: Group Manager may make the template's groups now.
   if (result.session && result.steps?.find((x) => x.id === 'sort')?.status === 'done') await L().markMixDone(result.session).catch(() => {});
   // Remember where this artist's mixes go.
@@ -2040,7 +2124,7 @@ function warnAfterImport({ silent = [], rateOff = null, gain = null, unconverted
   const close = () => { $('notice').hidden = true; };
   $('noticeOk').onclick = close;
   $('noticeConvert').hidden = !offer.length;
-  $('noticeConvert').onclick = () => { close(); convertArrivals(offer); };
+  $('noticeConvert').onclick = () => { close(); undoable('Convert to mono', () => convertArrivals(offer)); };
   $('noticeSelect').onclick = async () => {
     close();
     try {
@@ -2139,8 +2223,11 @@ function bindNewMixControls() {
     $(id).onchange = () => { nm()[key] = $(id).checked; saveSettings(); };
   }
   $('nmCreate').onclick = createMix;
+  $('undoRun').onclick = undoRun;
+  $('undoClose').onclick = () => { undoOffer = null; renderUndo(); };
   $('nmStartOver').onclick = () => {
     nmStopped = null;
+    nmMark = null;
     $('nmSteps').hidden = true;
     $('nmReport').hidden = true;
     renderNewMix();
@@ -2151,10 +2238,11 @@ function bindNewMixControls() {
 
 // ---- Groups and names ------------------------------------------------------------------------
 
-const groupAttributes = () => {
-  const a = (settings.groupAttributes ?? []).filter((x) => L().GROUP_ATTRIBUTES.includes(x));
-  return a.length ? a : ['mix', 'edit'];
-};
+// None chosen = groups with no links, which only their own fader moves (Group Manager's VCA use).
+function renderGroupAttrNote() {
+  $('groupAttrNote').textContent = groupAttributes().length ? '' : 'None: groups with no links, moved only by their own fader (for Group Manager).';
+}
+const groupAttributes = () => (Array.isArray(settings.groupAttributes) ? settings.groupAttributes : ['mix', 'edit']).filter((x) => L().GROUP_ATTRIBUTES.includes(x));
 function renderTrackOrder() {
   if (document.activeElement !== $('trackOrder')) $('trackOrder').value = trackOrderText();
   $('trackOrder').disabled = !settings.orderTracks;
@@ -2221,15 +2309,16 @@ async function applyCleanNames() {
 function bindGroupAndNameControls() {
   $('cleanNames').onclick = openCleanPanel;
   $('cleanCancel').onclick = () => { $('cleanPanel').hidden = true; cleanList = []; };
-  $('cleanApply').onclick = applyCleanNames;
+  $('cleanApply').onclick = () => undoable('the name cleanup', applyCleanNames);
   $('cleanSong').oninput = renderCleanPanel;
   $('cleanArtist').oninput = renderCleanPanel;
+  renderGroupAttrNote();
   for (const box of document.querySelectorAll('.gattr')) {
     box.checked = groupAttributes().includes(box.value);
     box.onchange = () => {
       const on = [...document.querySelectorAll('.gattr')].filter((b) => b.checked).map((b) => b.value);
-      if (!on.length) { box.checked = true; return; } // a group needs at least one
       settings.groupAttributes = on;
+      renderGroupAttrNote();
       saveSettings();
     };
   }
@@ -2257,8 +2346,8 @@ function bindControls() {
   $('replayTour').onclick = () => tour().start();
   $('tab-sort').onclick = () => showTab('sort');
   $('tab-presets').onclick = () => showTab('presets');
-  $('sort').onclick = () => sortNow();
-  $('sortSelected').onclick = () => sortNow({ ids: [...selected] });
+  $('sort').onclick = () => undoable('the sort', () => sortNow());
+  $('sortSelected').onclick = () => undoable('the sort', () => sortNow({ ids: [...selected] }));
   $('selectNone').onclick = () => { selected.clear(); render(); };
   $('selectAll').onclick = () => { selected = new Set(displayOrder); selectionChanged(); };
   $('batchCat').innerHTML = categoryOptionsHtml('Set category…');

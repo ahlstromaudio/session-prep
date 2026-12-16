@@ -22,6 +22,7 @@
     <div class="tabs" role="group" aria-label="Views"><button id="tab-newmix" aria-pressed="false">New Mix</button><button id="tab-sort" class="on" aria-pressed="true">Tracks</button><button id="tab-import" aria-pressed="false">Import</button><button id="tab-presets" aria-pressed="false">Presets</button><button id="tab-settings" aria-pressed="false">Settings</button></div>
   </nav>
   <div id="message"></div>
+  <div id="undoBar" hidden><span id="undoText"></span><button id="undoRun">Undo all of it</button><button id="undoClose" title="Hide" aria-label="Hide">×</button></div>
 
   <section id="view-sort" class="view">
     <details id="song" class="bar">
@@ -184,8 +185,9 @@
         <label><input type="checkbox" class="gattr" value="mix"> Mix</label>
         <label><input type="checkbox" class="gattr" value="plugin"> Plugin</label>
         <label><input type="checkbox" class="gattr" value="send"> Send</label>
+        <span id="groupAttrNote" class="note"></span>
       </div>
-      <p class="note">A group already named like the folder gets the new tracks added. Each group is its own undo step.</p>
+      <p class="note">A group already named like the folder gets the new tracks added. Each group is its own undo step (two for a group with no links). Leave every attribute off for groups with no links.</p>
       <label><input type="checkbox" id="cleanOnImport"> Clean up the names of imported stems (New Mix, and stems LUNA imports that auto-sort sorts, too); in a New Mix session, also the artist and song it was made for</label>
       <label>Also remove these words <input type="text" id="cleanWords" placeholder="e.g. print, v2, rough" spellcheck="false"></label>
       <p class="note">Removes track numbers, bounce words (bounce, stem, export, print…), tempo like "120bpm", and on New Mix the song and artist. All-caps or all-lower names get title case; BGV, DBL, OH and the like stay in capitals. Renames are marked as yours, like LUNA's own rename, and each is its own undo step.</p>

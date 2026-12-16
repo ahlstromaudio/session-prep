@@ -597,6 +597,25 @@ describe('a group per folder', () => {
     const g = Object.fromEntries(session.groups.items.map((x) => [x.name.value, [...(x.members.value ?? [])].sort()]));
     expect(g).toEqual({ Adlibs: [], BGVs: ['bgv', 'dd'], 'All Vox': ['bgv', 'dd'] });
   });
+  it('makes groups with no links when no attribute is chosen (for Group Manager)', async () => {
+    const { engine, luna, session } = await connected(['kick', 'snare']);
+    engine.setValue('/sessions/abc/tracks/kick', 'name', 'Kick');
+    engine.setValue('/sessions/abc/tracks/snare', 'name', 'Snare');
+    await engine.settled();
+    await folders(engine, session, ['Drums']);
+    await session.groups.load();
+    const preset = logic.normalizePreset({ name: 'T', rules: [{ category: 'drums', dest: 'Drums' }] });
+    const plan = logic.plan(session, preset);
+    await logic.apply(session, plan);
+    await engine.settled();
+    expect(await logic.groupFolders(session, plan, { attributes: [], raw: luna.raw })).toEqual({ made: ['Drums'], updated: [], left: [] });
+    await engine.settled();
+    await session.groups.reload();
+    const drums = session.groups.items.find((x) => x.name.value === 'Drums');
+    expect([...drums.members.value].sort()).toEqual(['kick', 'snare']);
+    expect(drums.attributes.value).toEqual([]);
+    expect(engine.value(drums.path, 'group_attributes')).toBe('');
+  });
 });
 
 describe('explainError', () => {
@@ -897,5 +916,75 @@ describe('the mix\'s artist and song, saved in the session', () => {
     expect(await get('at')).toBe('2026-01-01T00:00:00Z');
     await logic.rememberTemplate(session, { uid: 'tpl2', name: 'Pop' }); // a template saved from that mix
     expect([await get('templateUid'), await get('at')]).toEqual(['tpl2', '']);
+  });
+});
+
+describe('undo all of it', () => {
+  const step = async (engine, luna, name) => {
+    const uid = engine.addUndoEntry('abc', name);
+    await engine.settled();
+    await luna.settled();
+    return uid;
+  };
+
+  it('notes where the history stands and undoes back to it in one go', async () => {
+    const { engine, luna, session } = await connected(['a']);
+    await step(engine, luna, 'Before');
+    const mark = await logic.undoMark(session);
+    expect(mark).toMatchObject({ uid: expect.any(String), rowid: expect.any(Number) });
+    for (const n of ['New Track', 'Insert Clip', 'Session Prep']) await step(engine, luna, n);
+    const end = await logic.undoMark(session, mark);
+    expect(end.first).toBeTruthy();
+    expect(logic.undoStatus(session, mark, end)).toEqual({ can: true, steps: 3, later: 0, why: null });
+    await step(engine, luna, 'Volume Change'); // the user's own edit afterwards
+    expect(logic.undoStatus(session, mark, end)).toMatchObject({ can: true, steps: 4, later: 1 });
+    const undos = engine.requests.filter((r) => r.path.endsWith('/undo')).length;
+    await logic.undoBack(session, mark);
+    expect(engine.requests.filter((r) => r.path.endsWith('/undo'))).toHaveLength(undos + 1); // one command
+    expect(session.undoUid.value).toBe(mark.uid);
+    expect(logic.undoStatus(session, mark, end)).toMatchObject({ can: false, why: 'undone' });
+  });
+
+  it('from an empty history, undoing goes back to the origin', async () => {
+    const { engine, luna, session } = await connected(['a']);
+    const mark = await logic.undoMark(session);
+    expect(mark.uid).toBe(logic.UNDO_ORIGIN);
+    await step(engine, luna, 'New Track');
+    expect(logic.undoStatus(session, mark)).toMatchObject({ can: true, steps: 1 });
+    await logic.undoBack(session, mark);
+    expect(session.undoUid.value ?? logic.UNDO_ORIGIN).toBe(logic.UNDO_ORIGIN);
+  });
+
+  it('says so when the run left nothing, or took more steps than LUNA keeps', async () => {
+    const { engine, luna, session } = await connected(['a']);
+    await step(engine, luna, 'Before');
+    const mark = await logic.undoMark(session);
+    expect(logic.undoStatus(session, mark, await logic.undoMark(session))).toMatchObject({ can: false, why: 'nothing' });
+    for (let i = 0; i < 65; i++) engine.addUndoEntry('abc', `Step ${i}`);
+    await engine.settled();
+    await luna.settled();
+    expect(logic.undoStatus(session, mark)).toMatchObject({ can: false, why: 'gone' });
+    expect(logic.undoStatus(session, null)).toMatchObject({ can: false, why: 'gone' });
+  });
+
+  it("from the origin, a run longer than LUNA's history can't be undone whole", async () => {
+    const { engine, luna, session } = await connected(['a']);
+    const mark = await logic.undoMark(session);
+    for (let i = 0; i < 70; i++) engine.addUndoEntry('abc', `Step ${i}`);
+    await engine.settled();
+    await luna.settled();
+    expect(logic.undoStatus(session, mark, await logic.undoMark(session, mark))).toMatchObject({ can: false, why: 'gone' });
+  });
+
+  it('a short run from the origin goes once later edits push its first step out', async () => {
+    const { engine, luna, session } = await connected(['a']);
+    const mark = await logic.undoMark(session);
+    await step(engine, luna, 'New Track');
+    const end = await logic.undoMark(session, mark);
+    expect(logic.undoStatus(session, mark, end)).toMatchObject({ can: true, steps: 1 });
+    for (let i = 0; i < 64; i++) engine.addUndoEntry('abc', `Later ${i}`);
+    await engine.settled();
+    await luna.settled();
+    expect(logic.undoStatus(session, mark, end)).toMatchObject({ can: false, why: 'gone' });
   });
 });

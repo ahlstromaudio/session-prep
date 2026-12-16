@@ -171,6 +171,9 @@ header {
 #message.ok { color: var(--ok); }
 #message.warn { color: var(--warn); }
 #message.err { color: var(--err); }
+#undoBar { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 2px var(--inset); color: var(--text-2); }
+#undoBar[hidden] { display: none; }
+#undoBar #undoText { flex: 1; }
 
 /* Each view is a list body. */
 .view {

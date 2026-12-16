@@ -16,6 +16,14 @@ It can also start a whole mix from your template (**New Mix**), import stems wit
 mono checks (**Import**), estimate and set the song's tempo and key (**Song**), make a LUNA
 group per folder, and clean up stem names.
 
+**New in 0.8:** **Undo all of it.** After New Mix, an import, a sort, name
+cleanup, Convert to mono or setting the tempo and key, one button undoes everything that action
+did in LUNA, in one go. Needs LUNA 3.1.3 or newer. LUNA's undo history keeps the last 64
+steps, and an import takes about three per stem, so an import of more than about 15 to 20
+stems can't be undone in one click; the window says so. Groups made after a sort can now have
+no links (untick every attribute in Settings), for driving them from their own fader or from
+Group Manager. Built on LUNA Builder SDK 3.1.3.
+
 **New in 0.7:** Auto Sort is now **Session Prep** (an update keeps everything), with a one-minute
 tour the first time it opens (replay it with **?**), a Getting started guide below, and a
 smaller download.
@@ -346,7 +354,7 @@ The importer's tempo-aware clip placement follows the approach in Audioplanet's
 [Import/Export](https://github.com/audioplanet/luna-import-export) add-on (MIT), and its
 deepest-folder-wins rule order was their idea too.
 
-Tests: `npm test` runs 261 tests against the SDK's mock LUNA engine. `npm run pack` makes the
+Tests: `npm test` runs 268 tests against the SDK's mock LUNA engine. `npm run pack` makes the
 `.lunaaddon` with only the files the Add On runs on. How it was built, what was measured in real
 LUNA and the decisions along the way are in [CLAUDE.md](CLAUDE.md); the plan for 0.5 is
 [docs/AUTO-SORT-0.5-SPEC.md](docs/AUTO-SORT-0.5-SPEC.md).

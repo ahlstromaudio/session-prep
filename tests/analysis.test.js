@@ -98,6 +98,8 @@ describe('instrumentReport', () => {
 });
 
 describe('createTracker', () => {
+  // The file a fixture track's take uses (the mock's clip uids are unique since SDK 3.1.3).
+  const srcOf = (engine, track) => engine.children('/workspace/sessions/pkgStems/audio').map((p) => p.split('/').pop()).find((u) => u.startsWith(`src_${track}_`));
   const until = async (check, what) => {
     const end = Date.now() + 3000;
     while (!check()) {
@@ -121,7 +123,7 @@ describe('createTracker', () => {
     const { engine, luna, session } = await connected();
     let changes = 0;
     const t = await A.createTracker(session, { onChange: () => changes++ });
-    engine.addAnalysis('pkgStems', 'src_a6_take1', 'instrument', { version: 3, instrument: 'Strings', confidence: 81.25 }, { md5: 'late' });
+    engine.addAnalysis('pkgStems', srcOf(engine, 'a6'), 'instrument', { version: 3, instrument: 'Strings', confidence: 81.25 }, { md5: 'late' });
     await engine.settled();
     await luna.settled();
     await until(() => t.isDone('a6'), 'the late analysis');
@@ -131,12 +133,12 @@ describe('createTracker', () => {
     engine.addTrack('stems', 'newtrk', { name: 'Audio 9' });
     await engine.settled();
     await luna.settled();
-    engine.finishTake('stems', 'newtrk');
+    const newClip = engine.finishTake('stems', 'newtrk');
     await engine.settled();
     await luna.settled();
     await until(() => t.get('newtrk'), 'the new track');
     expect(t.isDone('newtrk')).toBe(false);
-    engine.addAnalysis('pkgStems', 'src_newtrk_take1', 'instrument', { version: 3, instrument: 'Vocal', confidence: 100 }, { md5: 'v' });
+    engine.addAnalysis('pkgStems', `src_newtrk_${newClip}`, 'instrument', { version: 3, instrument: 'Vocal', confidence: 100 }, { md5: 'v' });
     await engine.settled();
     await luna.settled();
     await until(() => t.isDone('newtrk'), "the new track's analysis");
@@ -150,7 +152,7 @@ describe('createTracker', () => {
     const t = await A.createTracker(session, { onChange: () => changes++ });
     t.dispose();
     const before = changes;
-    engine.addAnalysis('pkgStems', 'src_a6_take1', 'instrument', { version: 3, instrument: 'Strings', confidence: 81.25 }, { md5: 'late' });
+    engine.addAnalysis('pkgStems', srcOf(engine, 'a6'), 'instrument', { version: 3, instrument: 'Strings', confidence: 81.25 }, { md5: 'late' });
     await engine.settled();
     await luna.settled();
     await new Promise((r) => setTimeout(r, 50));

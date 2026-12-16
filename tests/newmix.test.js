@@ -200,9 +200,9 @@ describe('run', () => {
       await real(uid).catch(() => {});
       throw new Luna.RequestTimeout('post', '/sessions/load_session', 10000);
     };
-    const byId = luna.sessions.items.byId.bind(luna.sessions.items);
+    const byId = luna.sessions.byId.bind(luna.sessions);
     let stale = true;
-    luna.sessions.items.byId = (uid) => {
+    luna.sessions.byId = (uid) => {
       const s = byId(uid);
       if (!s || !stale) return s;
       return new Proxy(s, { get: (t, k) => (k === 'loaded' ? { value: false } : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
@@ -217,11 +217,11 @@ describe('run', () => {
     const { engine, luna } = await lunaWithTemplate();
     // Seen 2026-12-03: right after a big template loaded, "get /sessions/<uid> did not answer
     // within 10000 ms" stopped the bind step, and Continue failed the same way at once, because
-    // the SDK hands back a failed ready() on every later call.
+    // the SDK (before 3.1.3) handed back a failed ready() on every later call.
     engine.addSession('big', { name: 'Big', tracks: ['kick'] });
     await engine.settled();
-    await luna.sessions.items.reload?.();
-    const session = luna.sessions.items.byId('big') ?? (await luna.sessions.loadSession('big'));
+    await luna.sessions.reloadList();
+    const session = luna.sessions.byId('big') ?? (await luna.sessions.loadSession('big'));
     const store = session.client.store;
     const realLoad = store.load.bind(store);
     let slow = 2;
@@ -234,7 +234,7 @@ describe('run', () => {
     expect(waits).toEqual([1, 2]);
     expect(session.tracks.items.length).toBeGreaterThan(0);
     // Anything other than a timeout still fails at once.
-    const other = luna.sessions.items.byId('big');
+    const other = luna.sessions.byId('big');
     other.readyPromise = Promise.reject(new Error('boom'));
     other.readyPromise.catch(() => {});
     await expect(N.readySession(other, { timeoutMs: 1000, pauseMs: 10 })).rejects.toThrow('boom');

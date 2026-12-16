@@ -1,5 +1,5 @@
 // Session Prep: settings, presets, learned colors and instrument-map overrides kept in LUNA's
-// preferences (`luna.preferences.context`), which survive an update of the Add On. Web storage
+// storage (`luna.storage.context`, `luna.preferences.context` before SDK 3.1.3), which survive an update of the Add On. Web storage
 // is kept per install and an update can start with none (SDK 3.1.2 Beta 4 release notes), so it
 // is now only a cache for the moment before LUNA answers, plus a one-time migration source.
 // No DOM: web storage is passed in, so tests can hand it a stand-in.
@@ -33,7 +33,7 @@
     return s;
   }
 
-  const context = (luna) => luna.preferences.context(CONTEXT);
+  const context = (luna) => (luna.storage ?? luna.preferences).context(CONTEXT);
 
   async function readParts(ctx) {
     const parts = {};

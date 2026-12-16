@@ -132,8 +132,8 @@
       const now = await isLoaded(luna, uid);
       if (now !== null) seen = true;
       if (now === true) {
-        await luna.sessions.items.reload?.().catch(() => {});
-        const s = luna.sessions.items.byId(uid);
+        await luna.sessions.reloadList().catch(() => {});
+        const s = luna.sessions.byId(uid);
         if (s) {
           await s.ready().catch(() => {});
           // Bring the SDK's own copy of the flag up to date too.
@@ -154,8 +154,8 @@
    * `session.ready()` that waits out a busy LUNA. It reads the whole session (tracks, buses,
    * plugins) in one request; right after a big template loads, LUNA can take longer than a
    * request may wait (seen 2026-12-03: "get /sessions/<uid> did not answer within 10000 ms").
-   * The SDK keeps a failed ready() and hands it back on every later call, so a retry has to
-   * forget it first. Gives up after `timeoutMs`.
+   * Since SDK 3.1.3 a failed ready() is forgotten, so the next call reads again. Gives up after
+   * `timeoutMs`.
    */
   async function readySession(session, { timeoutMs = 180000, pauseMs = 2000, onWait = () => {} } = {}) {
     const until = Date.now() + timeoutMs;
@@ -166,10 +166,6 @@
       } catch (e) {
         if (!isTimeout(e) || Date.now() + pauseMs >= until) throw e;
         onWait(attempt);
-        // Forget the failed read (SDK internals: Session.readyPromise and its watch).
-        try { session.watchRelease?.(); } catch { /* already released */ }
-        session.readyPromise = undefined;
-        session.watchRelease = undefined;
         await new Promise((r) => setTimeout(r, pauseMs));
       }
     }

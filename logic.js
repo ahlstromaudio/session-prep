@@ -1189,9 +1189,12 @@ const AddOnLogic = {
    * wait to show their result, so they can't join the sort's transaction.
    * A moved track also leaves any group named after another folder (a folder it was in before):
    * only groups whose name is a folder's name, so the user's own groups are never touched.
+   * `attributes` may be empty (Connor, 2026-12-16): groups with no links, which only their own
+   * fader moves, as Group Manager uses them (a VCA). The SDK's `groups.add` refuses an empty
+   * list, so `noLinkGroup` makes those; `raw` is `luna.raw`.
    * -> { made: [names], updated: [names], left: [names of groups tracks were taken out of] }
    */
-  async groupFolders(session, plan, { attributes = ['mix', 'edit'] } = {}) {
+  async groupFolders(session, plan, { attributes = ['mix', 'edit'], raw = session.client?.raw } = {}) {
     await session.groups.load();
     const folders = new Map();
     for (const r of plan) {
@@ -1214,7 +1217,8 @@ const AddOnLogic = {
         await existing.addMembers(add);
         updated.push(name);
       } else {
-        await session.groups.add({ attributes, name, members: inside, makeNameUnique: false });
+        if (attributes.length) await session.groups.add({ attributes, name, members: inside, makeNameUnique: false });
+        else await AddOnLogic.noLinkGroup(session, raw, { name, members: inside });
         made.push(name);
       }
     }
@@ -1236,6 +1240,43 @@ const AddOnLogic = {
       left.push(g.name.value);
     }
     return { made, updated, left };
+  },
+
+  /**
+   * Make a group with no links. LUNA may take `new_group` with empty attributes (unverified, one
+   * undo step); else the group is made with Edit, then `group_attributes` set to '' (Group
+   * Manager's way, verified in LUNA 2026-12-09: kept through save and reopen; two undo steps).
+   * -> the group
+   */
+  async noLinkGroup(session, raw, { name, members }) {
+    let uid = null;
+    try {
+      const reply = await raw.post(`/sessions/${session.uid}/new_group`, { group_attributes: '', name, tracks: members, make_name_unique: false });
+      uid = typeof reply?.uid === 'string' ? reply.uid : null;
+    } catch {
+      /* refused: the two-step way below */
+    }
+    const find = async () => {
+      for (let i = 0; i < 40; i++) {
+        const g = uid ? session.groups.byId(uid) : null;
+        if (g) return g;
+        await session.groups.reload();
+        if (uid && session.groups.byId(uid)) return session.groups.byId(uid);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return null;
+    };
+    let g = uid ? await find() : null;
+    if (!g) g = await session.groups.add({ attributes: ['edit'], name, members, makeNameUnique: false });
+    if (g.attributes.value?.length) {
+      await raw.set(`${g.path}/group_attributes`, '');
+      for (let i = 0; i < 40 && g.attributes.value?.length; i++) {
+        await session.groups.reload();
+        g = session.groups.byId(g.id) ?? g;
+        if (g.attributes.value?.length) await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+    return g;
   },
 
   // ---- Name cleanup (0.5) ------------------------------------------------------------------------
@@ -1326,6 +1367,65 @@ const AddOnLogic = {
     if (what === 'save' && /invalid_property|missing_field/.test(code)) return `LUNA refused to save the session; it may be out of disk space. Save it in LUNA with File > Save${tail}`;
     if (/missing_field/.test(code)) return `LUNA stopped partway through taking the file; it may be out of disk space${tail}`;
     return msg;
+  },
+
+  // ---- Undo all of it (SDK 3.1.3: LUNA's undo history, fact 281) ----------------------------
+  // LUNA keeps the origin and the newest 64 entries, from every client. A run is noted by the
+  // entry that was current before it started (`undoMark`), and undone by going back to it in
+  // one command (`session.undoTo`).
+
+  /** The uid of the history's first entry: undoing to it undoes everything. */
+  UNDO_ORIGIN: '00000000000000000000000000000000',
+  /** Entries LUNA keeps after the origin (fact 281). */
+  UNDO_LIMIT: 64,
+
+  /**
+   * Where the session's undo history stands now: `{ uid, rowid, kept, first }`, or null when
+   * LUNA doesn't say. `kept`: entries LUNA holds after the origin. With `after` (the mark taken
+   * before a run), `first` is the run's first entry, to tell later whether LUNA still keeps it.
+   */
+  async undoMark(session, after = null) {
+    if (!session?.undoHistory || !session.undoUid) return null;
+    const history = session.undoHistory;
+    await history.load();
+    await history.membersReady?.();
+    const v = session.undoUid.value;
+    if (v === undefined) return null;
+    const uid = v ?? AddOnLogic.UNDO_ORIGIN;
+    const rowid = history.byId(uid)?.rowid.value;
+    if (rowid === undefined) return null;
+    const entries = history.items.filter((e) => e.id !== AddOnLogic.UNDO_ORIGIN);
+    const first = after ? entries.filter((e) => (e.rowid.value ?? -1) > after.rowid).sort((a, b) => a.rowid.value - b.rowid.value)[0]?.id ?? null : null;
+    return { uid, rowid, kept: entries.length, first };
+  },
+
+  /**
+   * Can a run that started at `mark` (and ended at `end`, a later mark) still be undone in one
+   * go? -> { can, steps, later, why }: `steps` entries would be undone, `later` of them made
+   * after the run ended (by the user, or anyone). `why`: 'gone' (LUNA no longer keeps the
+   * entry: more than 64 steps since), 'undone' (the history is already back at or before it),
+   * 'nothing' (the run left no entry).
+   */
+  undoStatus(session, mark, end = null) {
+    if (!mark || !session?.undoHistory) return { can: false, steps: 0, later: 0, why: 'gone' };
+    const history = session.undoHistory;
+    // The origin is always listed, so from it the run is whole only if LUNA dropped none of it:
+    // its history wasn't full when the run ended, and the run's first entry is still there.
+    const dropped = !history.byId(mark.uid)
+      || (mark.uid === AddOnLogic.UNDO_ORIGIN && end && end.kept >= AddOnLogic.UNDO_LIMIT)
+      || (end?.first && !history.byId(end.first));
+    if (dropped) return { can: false, steps: 0, later: 0, why: 'gone' };
+    const cur = history.byId(session.undoUid.value ?? AddOnLogic.UNDO_ORIGIN)?.rowid.value;
+    if (cur === undefined) return { can: false, steps: 0, later: 0, why: 'gone' };
+    if (end && end.rowid <= mark.rowid) return { can: false, steps: 0, later: 0, why: 'nothing' };
+    if (cur <= mark.rowid) return { can: false, steps: 0, later: 0, why: 'undone' };
+    const inRange = (lo, hi) => history.items.filter((e) => (e.rowid.value ?? -1) > lo && (e.rowid.value ?? -1) <= hi).length;
+    return { can: true, steps: inRange(mark.rowid, cur), later: end && cur > end.rowid ? inRange(end.rowid, cur) : 0, why: null };
+  },
+
+  /** Undo everything after `mark`, in one command. */
+  async undoBack(session, mark) {
+    await session.undoTo(mark.uid);
   },
 };
 

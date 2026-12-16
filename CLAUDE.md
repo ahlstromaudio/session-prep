@@ -5,10 +5,10 @@
 
 Auto Sort imports stems into a LUNA session and sorts tracks into folders: Connor's mix
 template folders, or folders it creates. It is built with Universal Audio's LUNA Builder SDK
-(UAUniverse, `@uaudio/luna-builder-sdk` 3.1.2 Update 2). It's for Connor's own mixing and mastering
+(UAUniverse, `@uaudio/luna-builder-sdk` 3.1.3 Beta 3 since 2026-12-16; 3.1.2 Update 2 before). It's for Connor's own mixing and mastering
 work in LUNA, and the goal is something close to Forte's fMusic import flow.
 
-Current version: **0.7.1** (2026-12-09; released 2026-12-13): New Mix records its template for Group Manager. 0.7.0 (released 2026-12-07) was the first as Session Prep. 0.6.0 to 0.6.2 the same day. Before that 0.5.0 (2026-12-03). Plan: `docs/AUTO-SORT-0.5-SPEC.md`.
+Current version: **0.8.0** (released 2026-12-16): SDK 3.1.3, Undo all of it, groups with no links. 0.7.1 (released 2026-12-13): New Mix records its template for Group Manager. 0.7.0 (released 2026-12-07) was the first as Session Prep. 0.6.0 to 0.6.2 the same day. Before that 0.5.0 (2026-12-03). Plan: `docs/AUTO-SORT-0.5-SPEC.md`.
 **All six milestones are built**; 1 to 5 are verified in real LUNA:
 - Milestone 1: SDK re-vendored, manifest, `prefs.js`, "Show LUNA's instrument labels". Its LUNA checks ran, and the results are under "LUNA's analysis, as measured".
 - Milestone 2: LUNA's detection in classification and auto-sort, with clear names winning over LUNA.
@@ -59,7 +59,7 @@ Milestone 2 is **verified in real LUNA** (Connor, 2026-12-02).
    mkdir -p ../sdk && git clone https://github.com/uaudio-labs/luna-builder-sdk.git ../sdk/luna-builder-sdk
    (cd ../sdk/luna-builder-sdk && npm ci)   # its prepare script builds dist/ and the CLI
    npm install
-   npm test                                  # expect 261 passing
+   npm test                                  # expect 268 passing
    ```
    If the SDK lives elsewhere, change the `file:` path in `package.json`. The add-on itself
    runs from `vendor/luna.global.js`, not npm.
@@ -218,7 +218,7 @@ HTML-dropped `File`s (browser only) have no path, so they are always uploaded.
   - An audio clip that played at its own speed (length = source span) and whose length in seconds changed was **stretched by LUNA**. Seen 2026-12-03: 90 BPM stems imported into a 120 session, Apply set 90, and they played at 67.5 (LUNA's detect tempo read the drums as 135), so the clip kept its ticks even though the importer asks for `lengthFollows: 'time'` (or the stems came in through LUNA's import, which uses the track's setting). `unstretch` inserts a copy (`copyOf`: gain, fades, name) at the old time and length with `lengthFollows: 'time'` and deletes the stretched clip: one undo step each. `length_follows` can only be set when a clip is made.
   - Any other clip whose start moved is moved back with `clip.move(tickAtSeconds(old))`.
   - An audio clip that was already stretched (length ≠ source span) is the user's stretch: left alone, counted as `stretched` and reported.
-  - Mock: `delete_clip` removes the uid from every lane, and `finishTake` names every clip `take1`, so tests give each clip its own uid with `insertClip`. The applied tempo and key are saved in the session (context `com.ahlstromaudio.auto_sort`, record `song`, field `value`, JSON).
+  - Mock (before SDK 3.1.3): `delete_clip` removed the uid from every lane, and `finishTake` named every clip `take1`, so tests give each clip its own uid with `insertClip`. The applied tempo and key are saved in the session (context `com.ahlstromaudio.auto_sort`, record `song`, field `value`, JSON).
 - The Song box's "Session now" line adds "Applied 90 BPM, G minor on Dec 3" from the saved song record (`SongSession.remembered`), read on every refresh.
 - Key signatures follow the spelling given (Gb major −6, F# major 6). Over 7 gets respelled (D# major → −3). Keys known only by pitch class use the display spelling: fewer accidentals, sharps on a tie.
 
@@ -246,6 +246,7 @@ HTML-dropped `File`s (browser only) have no path, so they are always uploaded.
 
 **Groups and names** (0.5 milestone 5):
 - **A group per folder** (Settings, off by default; New Mix has its own option): after a sort that moved tracks, `groupFolders` makes a group named after each destination folder holding the tracks directly inside it, with `settings.groupAttributes` (default mix + edit). A group with the folder's name (case ignored) gets only the tracks it lacks (LUNA lets a member in twice, fact 216). Each group is its own undo step; it runs after the sort's transaction. Tracks the sort moved also leave any group named after a folder they're no longer directly in (`left`; 2026-12-04, Connor: re-sorting a stem to another folder left it in the old folder's group). Only groups named like a folder are touched; a group emptied that way is kept, not deleted.
+  - **Groups with no links** (2026-12-16, Connor drives them with Group Manager, like a VCA): untick every attribute in Settings (`settings.groupAttributes = []`; only a missing setting means the default mix + edit). `AddOnLogic.noLinkGroup` tries `new_group` with `group_attributes: ''` (one undo step; unverified in LUNA), else makes the group with Edit and raw-sets `<group>/group_attributes` to `''` (Group Manager's way, verified in LUNA 2026-12-09, two undo steps). The SDK's `groups.add` refuses an empty list. **Works in LUNA** (Connor, 2026-12-16).
 - **Name cleanup** (`cleanName`): drops a file extension, a leading track number, bounce words (`BOUNCE_WORDS`), the song and artist (also run together, "MySong"), extra words from Settings, and tempo like "120bpm"; underscores become spaces; separators left at the ends go; an all-caps or all-lower name gets title case, keeping `NAME_ACRONYMS` (BGV, DBL, OH, DI…). Nothing left → the original. A trailing number stays ("Kick 2").
 - **Fake stereo from LUNA's own import** (2026-12-07): auto-sort never converted, so a fake-stereo Bass SUB from File > Import stayed stereo, 3 LU louder than its mono twin (in peak mode both got the same gain). Now `afterArrivals` (after auto-sort's sort) measures every arrival with a file (`measureTracks` also returns `verdict` and `channels`), gain stages them when on, and the pop-up lists stereo stems whose Settings action would convert them (`StemLogic.defaultAction`: fake → sum, one side → that side) with a **Convert to mono** button. `StemImport.convertTrack` converts the session's copy, uploads it, makes a mono track with the same name and color, the clip at the same ticks and source span with the old clip gain control, then deletes the original (several undo steps). `convertArrivals` keeps the saved category, sorts the new tracks (`reason: 'import'`, so placed among the folder's stems and grouped), and gain stages them; `converting` keeps auto-sort off them. **Verified in LUNA** (Connor, 2026-12-07).
 - **Stems LUNA brought in** (File > Import, a timeline drag; 2026-12-07, Connor asked): auto-sort runs `cleanImported` on the arrivals whose clips use a file (`tracker.hasFiles`) before it sorts them, with the same switch and the session's saved artist and song.
@@ -253,6 +254,26 @@ HTML-dropped `File`s (browser only) have no path, so they are always uploaded.
 - **The mix's template** (2026-12-09, for Group Manager's presets; works in LUNA): New Mix saves record `newMix` in context `com.ahlstromaudio.auto_sort`: `templateUid`, `templateName` (`rememberTemplate`, at bind) and `at` (`markMixDone`, ISO text, after the whole run, once the sort step is done). Group Manager waits for `at`, then applies the template's group preset. Don't rename these fields.
 - **The mix's artist and song** (2026-12-05): New Mix saves them in the session (`AddOnLogic.rememberMixInfo`, context `com.ahlstromaudio.auto_sort`, record `session`, fields `artist`, `song`) before importing. `importStems` cleans with them when the caller gives none (`mixInfo`), and the Clean up names panel starts from them, so stems imported later lose "Night Drive_" like New Mix's did. On import it runs before detection and sorting, so the sort reads clean names.
 - Renames use `track.rename` (marked as the user's name, fact 165). It waits to show the name, so it can't go in a transaction: **one undo step per track**.
+
+## SDK 3.1.3 and LUNA 3.1.3 (2026-12-16)
+
+Moved to SDK 3.1.3 Beta 3 (`vendor/luna.global.js`, manifest `sdk_version`; `engines` dropped as the SDK did; `min_luna_version` stays 3.1.2). What it changed for us:
+- `luna.sessions.items` is now a frozen array: `newmix.js` uses `luna.sessions.byId()` and `reloadList()`.
+- A failed `session.ready()` is forgotten by the SDK itself, so `NewMix.readySession` no longer touches `readyPromise`/`watchRelease`; its retry loop stays. `ready()` now reads a session in pieces (big templates freeze LUNA less) and no longer pulls every meter.
+- `prefs.js` uses `luna.storage.context` (same values, no migration).
+- `insertClip` needs `sourceStopNs` for audio; all three of ours pass it.
+- `clip.gain.set` now really sets Clip Gain (one undo step each, clears a gain line, refused on an overlapped clip). Gain staging keeps writing `<clip>/controls/gain/value` in one transaction.
+- LUNA 3.1.3 unloads a closed window Add On unless `unload_on_close: false`; ours sets it (and `run_hidden`), so auto-sort keeps running.
+- New: `session.undoHistory` and `session.undoTo(uid)` (LUNA 3.1.3's undo history, newest 64 entries), used by Undo all of it (below).
+
+**Undo all of it** (2026-12-16, Connor asked; **works in LUNA 3.1.3**, Connor, 2026-12-16: "a good feature to have when available"). `#undoBar` under the tabs: after an action, "<Action>: N steps in LUNA's undo history." and **Undo all of it**, which goes back to where the history stood before, in one `undo` command (`session.undoTo`).
+- Logic (`logic.js`, tested): `undoMark(session, after?)` → `{ uid, rowid, kept, first }` (the current entry, the origin's uid when `undo_uid` is null); `undoStatus(session, mark, end)` → `{ can, steps, later, why: 'gone'|'undone'|'nothing' }`; `undoBack` = `undoTo(mark.uid)`.
+- **Gone**: LUNA keeps the origin and 64 entries (fact 281). From a non-origin mark, the mark entry must still be listed. The origin is always listed, so from it the run is whole only if the history wasn't full at the end (`kept < 64`) and the run's first entry (`first`) is still there. A run that was already too long says so ("can't be undone in one click"); one pushed out later just hides.
+- main.js: `undoable(label, fn)` wraps the Sort buttons, the Import tab's run, Clean up names, Convert to mono, the Song Apply buttons and auto-sort's sort (of LUNA-imported stems). Nested actions don't make their own offer (`undoDepth`). New Mix marks the new session at the end of its bind step (`nmMark`, kept across Continue, cleared by Start over) and offers when the run ends. An action that left no entry keeps the earlier offer. `later` > 0 adds "N changes made since would be undone too" (no confirm dialog). The offer follows the session (hidden in another, back on return); × hides it. Moves the undo makes are not learned from (`undoing` in `noticeMovesInLuna`, `placed` reset).
+- Step counts in LUNA are not measured: the mock records undo entries only for touched control writes and `engine.addUndoEntry`, not for `newTrack`, `insertClip` or transactions. Expect a track and a clip per stem, one per rename and folder: a big import or New Mix may pass 64.
+- Measured in LUNA (Connor, 2026-12-16): a 5-stem bass import took **17 steps** (about 3 per stem plus the sort and gain staging); a **24-stem import went past 64**, so it showed "can't be undone in one click". Kept as is: useful for small imports, sorts, name cleanup, Convert to mono and Apply. Fewer steps per stem (clips in one transaction on LUNA 3.1.3, names given at `newTrack`) could raise the limit later.
+- Still open: what `undo_uid` reads after undoing to the origin (fact 281 leaves it unverified).
+- Seen live (read only): LUNA's root node `/` has `sample_rate` (`value` 48000 then), which the after-import rate check (item 22) could read instead of the session node. Not used yet.
 
 ## SDK facts learned the hard way
 
@@ -265,18 +286,18 @@ HTML-dropped `File`s (browser only) have no path, so they are always uploaded.
 - Track colors are ARGB ints. Compare with `>>> 0`.
 - **Right after a session loads, its folders' names (and folder modes) may not be read yet.** Wait for `session.buses.membersReady()`, and note folders by id, not path, when the check comes later.
 - `luna.sessions.createFromTemplate` in the mock doesn't focus the new session; New Mix sets `sessions.focusedUid` itself. The mock copies a template's tracks but not its folders.
-- **Clip uids aren't unique across tracks** (the mock's are all `take1`). Key clips by `clip.path`. In the mock, `extract_chords` with a bare `clip_uid` finds the first clip with that uid, so a probe of Detect key on the analysis fixture runs on the wrong track and its job waits for a track that never finishes. Hence `timeoutMs` on `detect`.
+- **Key clips by `clip.path`**, not uid (the mock before SDK 3.1.3 named every clip `take1`; since 3.1.3 its uids are unique, as LUNA's are). In the mock, `extract_chords` with a bare `clip_uid` finds the first clip with that uid, so a probe of Detect key on the analysis fixture runs on the wrong track and its job waits for a track that never finishes. Hence `timeoutMs` on `detect`.
 
 - **Clip gain: write the control, not the field.** LUNA plays `<clip>/controls/gain`. `clip.gain.set` may leave the control at 0 (seen on clips imported into an open session, LUNA 3.1.2, 2026-12-07, against EVIDENCE fact 228's "setting the clip's gain also sets the control"). Write `<clip>/controls/gain/value` with `luna.raw.set`; it sets both, inside a transaction too. **`gainControl.real.set` (touch + `real_value`) inside a transaction crashed LUNA**; outside, `real_value` is `invalid_object`. Worth reporting to UA.
 - **`Collection.load()` is once-only**: it caches the first read. To see playlists or clips made after that read (a track imported into a session open for a while), use `reload()` (seen 2026-12-05: gain staging found no clips on Import-tab stems).
-- `luna.preferences.context(name)` is shared by every Add On; `get`/`set` are async. Settings load from web storage first, then preferences win once connected, so `bindControls()` runs twice (keep it idempotent; `Luna.onPathDrop` is guarded).
+- `luna.storage.context(name)` (`luna.preferences.context` before SDK 3.1.3, same values) is shared by every Add On; `get`/`set` are async. Settings load from web storage first, then preferences win once connected, so `bindControls()` runs twice (keep it idempotent; `Luna.onPathDrop` is guarded).
 - The SDK refuses request paths containing whitespace. Give mock tracks space-free ids and set names separately.
 
 **Mock quirks to remember in tests:**
 - All mock tracks start the same blue (`0xFF0000FF`), like LUNA's unrecognized color.
 - A new nested folder is placed **first** in its parent, so session order is not creation order.
 - `importFile` (gui `import_files`) isn't mocked, so the test swaps in a stand-in.
-- Uploaded or local-copied sources report `length: 0`.
+- Uploaded WAVs report their real length since SDK 3.1.3; other uploads or local copies a stand-in 1 s (was 0).
 - `engine.finishTake(session, track)` returns the clip uid; its source is `src_<track>_<clip>` with origin 1 (recording).
 - `ua-builder probe` takes its screenshot before `--expr` runs; do clicks inside `--wait` and use `--settle`.
 
@@ -404,6 +425,7 @@ Use the `verify-add-on` skill. In order:
 - **0.2**: Presets with rules into existing template folders, nested paths, "Build from this session's folders", preset remembered in the session.
 - **0.3**: Multi-select and batch edits, two-way selection sync with LUNA, saved categories, recoloring on category change, tracks take their folder's color, list grouped by destination, auto-sort waits for detection, American spelling.
 - **0.4**: Stem importer (stereo/mono checks, L/R pairs, LUNA-import route with convert swap), dedicated Settings tab, collapsible folders, "Select folder's tracks", deepest folder wins.
+- **0.8.0** (2026-12-16): SDK 3.1.3 Beta 3 (LUNA 3.1.3). Undo all of it: one button after New Mix, Import, Sort, Clean up names, Convert to mono, Apply song or auto-sort goes back through LUNA's undo history in one command (needs LUNA 3.1.3; not past LUNA's 64 steps). Groups after a sort can have no links (Group Manager's VCA use). All verified in LUNA (Connor, 2026-12-16).
 - **0.7.1** (2026-12-09): New Mix saves the template it used in the session, for Group Manager's presets.
 - **0.7.0** (2026-12-07): renamed Session Prep (id unchanged). First-run tour with replay (? button, Settings > Help). The download holds only the shipping files (`npm run pack`). README Getting started. Troubleshooting folded away.
 - **0.6.2** (2026-12-07): fake-stereo or one-sided stems from LUNA's own import are offered Convert to mono in the pop-up after auto-sort; a stem whose convert fails on the Import tab is gain staged as the file it stayed and named in the pop-up.
